@@ -48,7 +48,8 @@ services:
     working_dir: /workspace
     command: ["sh", "-c", "npm ci && npm --workspace frontend run dev"]
     environment:
-      VITE_API_URL: http://localhost:8000/api/v1
+      VITE_API_URL: /api/v1
+      VITE_API_PROXY_TARGET: http://backend:8000
     ports:
       - "5173:5173"
     volumes:
