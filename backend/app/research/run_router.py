@@ -1,15 +1,19 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import CurrentUser, SessionDependency, SettingsDependency
 from app.core.threadpool import ApplicationRoute
+from app.research.insights import list_research_runs
+from app.research.models import ResearchRunStatus
 from app.research.run_schemas import (
     ComparisonResponse,
     CreateResearchRunRequest,
     EvidenceResponse,
     ResearchRunDetailResponse,
+    ResearchRunListResponse,
     ResearchRunResponse,
 )
 from app.research.run_service import (
@@ -46,6 +50,28 @@ def create_research_run_route(
     )
 
 
+@router.get("/research-runs", response_model=ResearchRunListResponse, status_code=200)
+def list_research_runs_route(
+    current_user: CurrentUser,
+    session: SessionDependency,
+    status: Annotated[list[ResearchRunStatus] | None, Query()] = None,
+    workspace_id: UUID | None = None,
+    company_id: UUID | None = None,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> ResearchRunListResponse:
+    runs, total = list_research_runs(
+        session,
+        current_user.id,
+        statuses=status,
+        workspace_id=workspace_id,
+        company_id=company_id,
+        offset=offset,
+        limit=limit,
+    )
+    return ResearchRunListResponse(research_runs=runs, total=total)
+
+
 @router.get("/research-runs/{run_id}", response_model=ResearchRunDetailResponse, status_code=200)
 def get_research_run_route(
     run_id: UUID,
@@ -72,8 +98,11 @@ def get_latest_company_research_run_route(
     company_id: UUID,
     current_user: CurrentUser,
     session: SessionDependency,
+    status: ResearchRunStatus | None = None,
 ) -> ResearchRunDetailResponse:
-    research_run = get_latest_company_research_run(session, current_user.id, company_id)
+    research_run = get_latest_company_research_run(
+        session, current_user.id, company_id, status=status
+    )
     comparison = get_run_comparison(session, research_run.id)
     return ResearchRunDetailResponse(
         **ResearchRunResponse.model_validate(research_run).model_dump(),

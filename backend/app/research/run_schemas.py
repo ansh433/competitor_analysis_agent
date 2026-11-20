@@ -13,7 +13,10 @@ from app.research.models import (
 
 
 class CreateResearchRunRequest(BaseModel):
-    workspace_id: UUID
+    workspace_id: UUID | None = None
+    """Omit to use the most recent workspace, or "My research" for a new user."""
+    company_id: UUID | None = None
+    """Research this exact company; takes precedence over ``workspace_id``."""
     company_name_or_url: str = Field(min_length=2, max_length=2048)
     objective: str = Field(min_length=10, max_length=20_000)
     model_tier: ModelTier = ModelTier.STANDARD
@@ -77,3 +80,25 @@ class ComparisonResponse(BaseModel):
     comparison_dimensions: list[str]
     structured_result: dict[str, object]
     generated_at: datetime
+
+
+class ResearchRunSummaryResponse(BaseModel):
+    id: UUID
+    workspace_id: UUID
+    workspace_name: str
+    company_id: UUID
+    company_name: str
+    company_domain: str | None
+    objective: str
+    status: ResearchRunStatus
+    confidence_score: float | None
+    coverage_score: float | None
+    resume_stage: str | None
+    created_at: datetime
+    completed_at: datetime | None
+    comparison_id: UUID | None
+
+
+class ResearchRunListResponse(BaseModel):
+    research_runs: list[ResearchRunSummaryResponse]
+    total: int

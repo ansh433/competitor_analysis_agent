@@ -19,8 +19,16 @@ from app.research.checkpointing import (
     ResearchCheckpointManager,
     deserialize_research_state,
 )
-from app.research.models import Company, ResearchRun, ResearchRunStatus
-from app.research.run_service import get_owned_research_run
+from app.research.models import (
+    Company,
+    CompanyResearchStatus,
+    ResearchRun,
+    ResearchRunStatus,
+)
+from app.research.run_service import (
+    get_owned_research_run,
+    restore_company_status_after_interruption,
+)
 from app.research_tools.context import ResearchToolContext
 from app.research_tools.persistence import (
     PersistEvidenceInput,
@@ -95,6 +103,8 @@ def _execute_research_run(
             if not company:
                 raise RuntimeError("Research company not found")
             research_run.status = ResearchRunStatus.RUNNING
+            company.research_status = CompanyResearchStatus.IN_PROGRESS
+            session.add(company)
             if resume:
                 research_run.resumed_at = datetime.now(UTC)
                 research_run.resume_count += 1
@@ -279,6 +289,7 @@ def _execute_research_run(
                     else type(error).__name__
                 )[:500]
                 session.add(failed_run)
+                restore_company_status_after_interruption(session, failed_run.company_id)
                 session.commit()
             emit(
                 StreamError(

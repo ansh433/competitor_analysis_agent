@@ -1,9 +1,9 @@
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlmodel import Session, func, select
 
 from app.core.errors import ResourceConflictError, ResourceNotFoundError
+from app.research.company_identity import domain_from_website
 from app.research.models import Company, ResearchWorkspace, TrackedCompany
 from app.research.schemas import (
     CreateCompanyRequest,
@@ -97,11 +97,14 @@ def create_company(
     request: CreateCompanyRequest,
 ) -> Company:
     website = str(request.website).rstrip("/") if request.website else None
-    domain = urlsplit(website).hostname.lower() if website and urlsplit(website).hostname else None
+    domain = domain_from_website(website)
     if (
         domain
         and session.exec(
-            select(Company).where(Company.workspace_id == workspace.id, Company.domain == domain)
+            select(Company).where(
+                Company.workspace_id == workspace.id,
+                Company.domain.in_([domain, f"www.{domain}"]),  # type: ignore[union-attr]
+            )
         ).first()
     ):
         raise ResourceConflictError("This company domain already exists in the workspace")
@@ -174,9 +177,7 @@ def update_company(
     if "website" in request.model_fields_set:
         website = str(request.website).rstrip("/") if request.website else None
         company.website = website
-        company.domain = (
-            urlsplit(website).hostname.lower() if website and urlsplit(website).hostname else None
-        )
+        company.domain = domain_from_website(website)
     company.updated_at = utc_now()
     session.add(company)
     session.commit()
@@ -217,6 +218,17 @@ def track_company(
     session.commit()
     session.refresh(tracked)
     return tracked
+
+
+def find_tracked_company(
+    session: Session, user_id: UUID, company: Company
+) -> TrackedCompany | None:
+    return session.exec(
+        select(TrackedCompany).where(
+            TrackedCompany.user_id == user_id,
+            TrackedCompany.company_id == company.id,
+        )
+    ).first()
 
 
 def list_tracked_companies(session: Session, user_id: UUID) -> list[TrackedCompany]:

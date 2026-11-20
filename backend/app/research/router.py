@@ -4,14 +4,23 @@ from fastapi import APIRouter, Query, Response
 
 from app.api.deps import CurrentUser, SessionDependency
 from app.core.threadpool import ApplicationRoute
+from app.research.insights import (
+    describe_companies,
+    describe_company,
+    describe_workspaces,
+    onboarding_state,
+    search_companies,
+)
 from app.research.schemas import (
     CompanyListResponse,
     CompanyResponse,
     CreateCompanyRequest,
     CreateWorkspaceRequest,
+    OnboardingResponse,
     TrackCompanyRequest,
     TrackedCompanyListResponse,
     TrackedCompanyResponse,
+    TrackingStatusResponse,
     UpdateCompanyRequest,
     UpdateWorkspaceRequest,
     WorkspaceListResponse,
@@ -22,6 +31,7 @@ from app.research.service import (
     create_workspace,
     delete_company,
     delete_workspace,
+    find_tracked_company,
     get_owned_company,
     get_owned_workspace,
     list_companies,
@@ -40,7 +50,7 @@ router = APIRouter(tags=["research workspaces"], route_class=ApplicationRoute)
 def create_workspace_route(
     request: CreateWorkspaceRequest, current_user: CurrentUser, session: SessionDependency
 ) -> WorkspaceResponse:
-    return WorkspaceResponse.model_validate(create_workspace(session, current_user.id, request))
+    return describe_workspaces(session, [create_workspace(session, current_user.id, request)])[0]
 
 
 @router.get("/workspaces", response_model=WorkspaceListResponse, status_code=200)
@@ -51,18 +61,16 @@ def list_workspaces_route(
     limit: int = Query(default=50, ge=1, le=200),
 ) -> WorkspaceListResponse:
     workspaces, total = list_workspaces(session, current_user.id, offset, limit)
-    return WorkspaceListResponse(
-        workspaces=[WorkspaceResponse.model_validate(item) for item in workspaces], total=total
-    )
+    return WorkspaceListResponse(workspaces=describe_workspaces(session, workspaces), total=total)
 
 
 @router.get("/workspaces/{workspace_id}", response_model=WorkspaceResponse, status_code=200)
 def get_workspace_route(
     workspace_id: UUID, current_user: CurrentUser, session: SessionDependency
 ) -> WorkspaceResponse:
-    return WorkspaceResponse.model_validate(
-        get_owned_workspace(session, current_user.id, workspace_id)
-    )
+    return describe_workspaces(
+        session, [get_owned_workspace(session, current_user.id, workspace_id)]
+    )[0]
 
 
 @router.patch("/workspaces/{workspace_id}", response_model=WorkspaceResponse, status_code=200)
@@ -73,7 +81,7 @@ def update_workspace_route(
     session: SessionDependency,
 ) -> WorkspaceResponse:
     workspace = get_owned_workspace(session, current_user.id, workspace_id)
-    return WorkspaceResponse.model_validate(update_workspace(session, workspace, request))
+    return describe_workspaces(session, [update_workspace(session, workspace, request)])[0]
 
 
 @router.delete("/workspaces/{workspace_id}", response_model=None, status_code=204)
@@ -94,7 +102,7 @@ def create_company_route(
     session: SessionDependency,
 ) -> CompanyResponse:
     workspace = get_owned_workspace(session, current_user.id, workspace_id)
-    return CompanyResponse.model_validate(create_company(session, workspace, request))
+    return describe_company(session, current_user.id, create_company(session, workspace, request))
 
 
 @router.get(
@@ -110,15 +118,28 @@ def list_companies_route(
     workspace = get_owned_workspace(session, current_user.id, workspace_id)
     companies, total = list_companies(session, workspace, offset, limit)
     return CompanyListResponse(
-        companies=[CompanyResponse.model_validate(item) for item in companies], total=total
+        companies=describe_companies(session, current_user.id, companies), total=total
     )
+
+
+@router.get("/companies", response_model=CompanyListResponse, status_code=200)
+def search_companies_route(
+    current_user: CurrentUser,
+    session: SessionDependency,
+    query: str = Query(min_length=1, max_length=255),
+    limit: int = Query(default=5, ge=1, le=50),
+) -> CompanyListResponse:
+    companies = search_companies(session, current_user.id, query, limit)
+    return CompanyListResponse(companies=companies, total=len(companies))
 
 
 @router.get("/companies/{company_id}", response_model=CompanyResponse, status_code=200)
 def get_company_route(
     company_id: UUID, current_user: CurrentUser, session: SessionDependency
 ) -> CompanyResponse:
-    return CompanyResponse.model_validate(get_owned_company(session, current_user.id, company_id))
+    return describe_company(
+        session, current_user.id, get_owned_company(session, current_user.id, company_id)
+    )
 
 
 @router.patch("/companies/{company_id}", response_model=CompanyResponse, status_code=200)
@@ -129,7 +150,7 @@ def update_company_route(
     session: SessionDependency,
 ) -> CompanyResponse:
     company = get_owned_company(session, current_user.id, company_id)
-    return CompanyResponse.model_validate(update_company(session, company, request))
+    return describe_company(session, current_user.id, update_company(session, company, request))
 
 
 @router.delete("/companies/{company_id}", response_model=None, status_code=204)
@@ -155,6 +176,20 @@ def track_company_route(
     )
 
 
+@router.get(
+    "/companies/{company_id}/tracking", response_model=TrackingStatusResponse, status_code=200
+)
+def get_tracking_route(
+    company_id: UUID, current_user: CurrentUser, session: SessionDependency
+) -> TrackingStatusResponse:
+    company = get_owned_company(session, current_user.id, company_id)
+    tracked = find_tracked_company(session, current_user.id, company)
+    return TrackingStatusResponse(
+        is_tracked=tracked is not None,
+        tracked_company=TrackedCompanyResponse.model_validate(tracked) if tracked else None,
+    )
+
+
 @router.delete("/companies/{company_id}/tracking", response_model=None, status_code=204)
 def untrack_company_route(
     company_id: UUID, current_user: CurrentUser, session: SessionDependency
@@ -175,3 +210,10 @@ def list_tracked_companies_route(
             for item in list_tracked_companies(session, current_user.id)
         ]
     )
+
+
+@router.get("/users/me/onboarding", response_model=OnboardingResponse, status_code=200)
+def get_onboarding_route(
+    current_user: CurrentUser, session: SessionDependency
+) -> OnboardingResponse:
+    return onboarding_state(session, current_user.id)

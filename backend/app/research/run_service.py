@@ -1,7 +1,6 @@
-from urllib.parse import urlsplit
 from uuid import UUID
 
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from app.conversations.models import Conversation
 from app.conversations.service import get_owned_conversation
@@ -9,16 +8,21 @@ from app.core.config import Settings
 from app.core.errors import ResourceConflictError, ResourceNotFoundError
 from app.quotas.models import ModelTier
 from app.quotas.service import lock_and_consume_quota
+from app.research.company_identity import (
+    display_name_from_domain,
+    normalize_company_input,
+)
 from app.research.models import (
     Company,
     CompanyComparison,
+    CompanyResearchStatus,
     Evidence,
     ResearchRun,
     ResearchRunStatus,
     ResearchWorkspace,
 )
 from app.research.run_schemas import CreateResearchRunRequest
-from app.research.service import get_owned_workspace
+from app.research.service import get_owned_company, get_owned_workspace
 from app.users.models import User
 
 
@@ -28,7 +32,15 @@ def create_research_run(
     request: CreateResearchRunRequest,
     settings: Settings,
 ) -> ResearchRun:
-    workspace = get_owned_workspace(session, user.id, request.workspace_id)
+    if request.company_id:
+        company = get_owned_company(session, user.id, request.company_id)
+        workspace = get_owned_workspace(session, user.id, company.workspace_id)
+    elif request.workspace_id:
+        workspace = get_owned_workspace(session, user.id, request.workspace_id)
+        company = None
+    else:
+        workspace = get_or_create_default_workspace(session, user.id)
+        company = None
     conversation = (
         get_owned_conversation(session, user.id, request.conversation_id)
         if request.conversation_id
@@ -38,7 +50,8 @@ def create_research_run(
         session.add(conversation)
         session.flush()
 
-    company = _find_or_create_company(session, workspace, request.company_name_or_url)
+    if company is None:
+        company = _find_or_create_company(session, workspace, request.company_name_or_url)
     lock_and_consume_quota(session, user, request.model_tier, settings)
     model_name = (
         settings.upgraded_gemini_model
@@ -86,12 +99,14 @@ def get_latest_company_research_run(
     session: Session,
     user_id: UUID,
     company_id: UUID,
+    status: ResearchRunStatus | None = None,
 ) -> ResearchRun:
-    research_run = session.exec(
-        select(ResearchRun)
-        .where(ResearchRun.user_id == user_id, ResearchRun.company_id == company_id)
-        .order_by(ResearchRun.created_at.desc())
-    ).first()
+    query = select(ResearchRun).where(
+        ResearchRun.user_id == user_id, ResearchRun.company_id == company_id
+    )
+    if status is not None:
+        query = query.where(ResearchRun.status == status)
+    research_run = session.exec(query.order_by(ResearchRun.created_at.desc())).first()
     if not research_run:
         raise ResourceNotFoundError("Research run not found")
     return research_run
@@ -138,28 +153,82 @@ def get_owned_comparison(session: Session, user_id: UUID, comparison_id: UUID) -
     return comparison
 
 
+DEFAULT_WORKSPACE_NAME = "My research"
+
+
+def get_or_create_default_workspace(session: Session, user_id: UUID) -> ResearchWorkspace:
+    """Return the user's most recent workspace, creating "My research" if none exist."""
+    workspace = session.exec(
+        select(ResearchWorkspace)
+        .where(ResearchWorkspace.user_id == user_id)
+        .order_by(ResearchWorkspace.updated_at.desc())
+    ).first()
+    if workspace:
+        return workspace
+    workspace = ResearchWorkspace(
+        user_id=user_id,
+        name=DEFAULT_WORKSPACE_NAME,
+        description="Created automatically for your first research.",
+    )
+    session.add(workspace)
+    session.flush()
+    return workspace
+
+
+def restore_company_status_after_interruption(session: Session, company_id: UUID) -> None:
+    """Undo ``IN_PROGRESS`` once a run pauses or fails."""
+    company = session.get(Company, company_id)
+    if not company or company.research_status != CompanyResearchStatus.IN_PROGRESS:
+        return
+    completed_runs = session.exec(
+        select(func.count())
+        .select_from(ResearchRun)
+        .where(
+            ResearchRun.company_id == company_id,
+            ResearchRun.status == ResearchRunStatus.COMPLETED,
+        )
+    ).one()
+    company.research_status = (
+        CompanyResearchStatus.RESEARCHED if completed_runs else CompanyResearchStatus.UNRESEARCHED
+    )
+    session.add(company)
+
+
 def _find_or_create_company(
     session: Session,
     workspace: ResearchWorkspace,
     company_name_or_url: str,
 ) -> Company:
-    value = company_name_or_url.strip()
-    website = value if "://" in value else None
-    domain = urlsplit(website).hostname.lower() if website and urlsplit(website).hostname else None
-    statement = select(Company).where(Company.workspace_id == workspace.id)
-    if domain:
-        statement = statement.where(Company.domain == domain)
-    else:
-        statement = statement.where(Company.display_name == value)
-    company = session.exec(statement).first()
+    """Match by domain first (``linear.app`` == ``https://www.linear.app``), then by name."""
+    reference = normalize_company_input(company_name_or_url)
+    company = None
+    if reference.domain:
+        company = session.exec(
+            select(Company).where(
+                Company.workspace_id == workspace.id,
+                Company.domain.in_([reference.domain, f"www.{reference.domain}"]),  # type: ignore[union-attr]
+            )
+        ).first()
+    if company is None:
+        company = session.exec(
+            select(Company).where(
+                Company.workspace_id == workspace.id,
+                func.lower(Company.display_name) == reference.name.lower(),
+            )
+        ).first()
     if company:
+        if reference.domain and not company.domain:
+            company.website = reference.website
+            company.domain = reference.domain
+            session.add(company)
         return company
-    display_name = domain.split(".")[0].replace("-", " ").title() if domain else value
     company = Company(
         workspace_id=workspace.id,
-        display_name=display_name,
-        website=website,
-        domain=domain,
+        display_name=(
+            display_name_from_domain(reference.domain) if reference.domain else reference.name
+        ),
+        website=reference.website,
+        domain=reference.domain,
     )
     session.add(company)
     session.flush()

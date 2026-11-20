@@ -6,6 +6,7 @@ from sqlmodel import Session, select
 
 from app.conversations.models import ChatMessage, MessageSender
 from app.core.errors import ResourceNotFoundError
+from app.research.company_identity import normalize_domain
 from app.research.models import (
     Company,
     CompanyComparison,
@@ -77,7 +78,7 @@ def persist_research_artifact(
     primary.display_name = tool_input.company.canonical_name
     primary.legal_name = tool_input.company.legal_name
     primary.website = tool_input.company.website
-    primary.domain = tool_input.company.domain
+    primary.domain = normalize_domain(tool_input.company.domain) or primary.domain
     primary.research_status = CompanyResearchStatus.RESEARCHED
     session.add(primary)
 
@@ -106,12 +107,14 @@ def persist_research_artifact(
     for candidate in tool_input.competitors:
         domain = None
         if candidate.website:
-            domain = candidate.website.split("//", 1)[-1].split("/", 1)[0].lower()
+            domain = normalize_domain(
+                candidate.website.split("//", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+            )
         competitor = (
             session.exec(
                 select(Company).where(
                     Company.workspace_id == context.workspace_id,
-                    Company.domain == domain,
+                    Company.domain.in_([domain, f"www.{domain}"]),  # type: ignore[union-attr]
                 )
             ).first()
             if domain
@@ -123,7 +126,8 @@ def persist_research_artifact(
                 display_name=candidate.name,
                 website=candidate.website,
                 domain=domain,
-                research_status=CompanyResearchStatus.RESEARCHED,
+                # Discovered, not researched: no run has profiled this company yet.
+                research_status=CompanyResearchStatus.UNRESEARCHED,
             )
             session.add(competitor)
             session.flush()

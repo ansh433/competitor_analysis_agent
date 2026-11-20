@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
-from app.research.models import CompanyResearchStatus
+from app.research.models import CompanyResearchStatus, ResearchRunStatus
 
 
 class CreateWorkspaceRequest(BaseModel):
@@ -24,6 +24,9 @@ class WorkspaceResponse(BaseModel):
     description: str | None
     created_at: datetime
     updated_at: datetime
+    company_count: int = 0
+    run_count: int = 0
+    last_activity_at: datetime | None = None
 
 
 class WorkspaceListResponse(BaseModel):
@@ -65,6 +68,24 @@ class CompanyResponse(BaseModel):
     research_status: CompanyResearchStatus
     created_at: datetime
     updated_at: datetime
+    is_tracked: bool = False
+    competitor_of: list["CompanyReference"] = Field(default_factory=list)
+    """Companies whose research discovered this one as a competitor."""
+    latest_run: "CompanyLatestRun | None" = None
+
+
+class CompanyReference(BaseModel):
+    id: UUID
+    display_name: str
+
+
+class CompanyLatestRun(BaseModel):
+    id: UUID
+    status: ResearchRunStatus
+    objective: str
+    created_at: datetime
+    completed_at: datetime | None
+    run_count: int
 
 
 class CompanyListResponse(BaseModel):
@@ -88,3 +109,21 @@ class TrackedCompanyResponse(BaseModel):
 
 class TrackedCompanyListResponse(BaseModel):
     tracked_companies: list[TrackedCompanyResponse]
+
+
+class TrackingStatusResponse(BaseModel):
+    is_tracked: bool
+    tracked_company: TrackedCompanyResponse | None
+
+
+class OnboardingResponse(BaseModel):
+    has_workspace: bool
+    has_company: bool
+    has_started_run: bool
+    has_completed_run: bool
+    has_tracked_company: bool
+    first_completed_company_id: UUID | None
+    is_complete: bool
+
+
+CompanyResponse.model_rebuild()
