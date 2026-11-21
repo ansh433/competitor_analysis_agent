@@ -1,10 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { AlertTriangle, BookmarkPlus, Play } from "lucide-react";
+import {
+  AlertTriangle,
+  BookmarkCheck,
+  BookmarkPlus,
+  Loader2,
+  Play,
+  RotateCcw,
+  Telescope,
+} from "lucide-react";
+import { useEffect } from "react";
 
 import { apiRequest } from "../api/client";
 import { DossierReport } from "../components/dossier-report";
+import { EmptyState, RunRow } from "../components/run-list";
+import { CompanyStatusChip, formatShortDate } from "../components/status-chip";
 import type { ResearchRunArtifact } from "../research/artifact-types";
+import { markDossierReviewed } from "../research/onboarding-progress";
+import {
+  invalidateResearchSummaries,
+  isRunActive,
+  useResearchRuns,
+} from "../research/queries";
 import type {
   CompanySummary,
   TrackedCompanySummary,
@@ -18,6 +35,8 @@ export function CompanyDetailPage(): React.JSX.Element {
   const company = useQuery({
     queryKey: ["company", companyId],
     queryFn: () => apiRequest<CompanySummary>(`/companies/${companyId}`),
+    refetchInterval: (query) =>
+      query.state.data?.research_status === "in_progress" ? 5_000 : false,
   });
   const workspaceId = company.data?.workspace_id;
   const workspace = useQuery({
@@ -28,22 +47,37 @@ export function CompanyDetailPage(): React.JSX.Element {
     },
     enabled: Boolean(workspaceId),
   });
-  const latestRun = useQuery({
-    queryKey: ["company-latest-run", companyId],
+  const latestRunSummary = company.data?.latest_run ?? null;
+  // The newest completed run carries the report; a newer run may still be
+  // running, paused, or failed without hiding it.
+  const report = useQuery({
+    queryKey: ["company-latest-report", companyId, latestRunSummary?.id],
     queryFn: () =>
       apiRequest<ResearchRunArtifact>(
-        `/companies/${companyId}/research-runs/latest`,
+        `/companies/${companyId}/research-runs/latest?status=completed`,
       ),
+    enabled: Boolean(latestRunSummary),
     retry: false,
   });
-  const track = useMutation({
-    mutationFn: () =>
-      apiRequest<TrackedCompanySummary>(`/companies/${companyId}/tracking`, {
-        method: "PUT",
-        body: JSON.stringify({ monitoring_preferences: { news: true } }),
-      }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["tracked-companies"] }),
+  const runs = useResearchRuns({ companyId, limit: 10 });
+  const tracking = useMutation({
+    mutationFn: async (shouldTrack: boolean): Promise<unknown> =>
+      shouldTrack
+        ? apiRequest<TrackedCompanySummary>(
+            `/companies/${companyId}/tracking`,
+            {
+              method: "PUT",
+              body: JSON.stringify({ monitoring_preferences: { news: true } }),
+            },
+          )
+        : apiRequest<void>(`/companies/${companyId}/tracking`, {
+            method: "DELETE",
+          }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["company", companyId] });
+      void queryClient.invalidateQueries({ queryKey: ["tracked-companies"] });
+      void queryClient.invalidateQueries({ queryKey: ["onboarding"] });
+    },
   });
   const resumeRun = useMutation({
     mutationFn: async (runId: string) => {
@@ -56,15 +90,16 @@ export function CompanyDetailPage(): React.JSX.Element {
         }
       }
     },
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["company-latest-run", companyId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["company", companyId] }),
-      ]);
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["company", companyId] });
+      invalidateResearchSummaries(queryClient);
     },
   });
+
+  const hasReport = Boolean(report.data?.final_report);
+  useEffect(() => {
+    if (hasReport) markDossierReviewed();
+  }, [hasReport]);
 
   if (company.isPending) {
     return (
@@ -82,109 +117,285 @@ export function CompanyDetailPage(): React.JSX.Element {
     );
   }
 
+  const data = company.data;
+  const isTracked = data.is_tracked ?? false;
+  const isRunning =
+    data.research_status === "in_progress" ||
+    (latestRunSummary !== null &&
+      isRunActive(latestRunSummary.status) &&
+      latestRunSummary.status !== "paused");
+  const researchSearch = {
+    workspaceId: data.workspace_id,
+    companyId: data.id,
+    company: data.website ?? data.display_name,
+  };
+  const competitorOf = data.competitor_of ?? [];
+  const previousRuns = (runs.data?.research_runs ?? []).filter(
+    (run) => run.id !== report.data?.id,
+  );
+
   return (
     <section className="mx-auto max-w-6xl">
-      {company.data ? (
-        <Link
-          to="/workspaces/$workspaceId"
-          params={{ workspaceId: company.data.workspace_id }}
-          className="text-link text-sm"
-        >
-          Back to workspace
-        </Link>
-      ) : null}
+      <Link
+        to="/workspaces/$workspaceId"
+        params={{ workspaceId: data.workspace_id }}
+        className="text-link text-sm"
+      >
+        {workspace.data?.name ?? "Back to workspace"}
+      </Link>
+
       <div className="mt-5 flex flex-col justify-between gap-6 md:flex-row md:items-start">
-        <div>
-          {company.data.industry ? (
-            <p className="eyebrow">{company.data.industry}</p>
+        <div className="min-w-0">
+          {data.industry ? <p className="eyebrow">{data.industry}</p> : null}
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h1 className="page-title break-words">{data.display_name}</h1>
+            <CompanyStatusChip company={data} />
+          </div>
+          {data.domain ? (
+            <p className="telemetry mt-2 text-xs text-ink-muted">
+              {data.domain}
+            </p>
           ) : null}
-          <h1 className="page-title mt-2">
-            {company.data?.display_name ?? "Company"}
-          </h1>
-          {company.data.description ? (
+          {data.description ? (
             <p className="mt-3 max-w-[68ch] text-ink-secondary">
-              {company.data.description}
+              {data.description}
             </p>
           ) : null}
         </div>
-        <button
-          type="button"
-          onClick={() => track.mutate()}
-          disabled={track.isPending || track.isSuccess}
-          className="button-secondary shrink-0 self-start"
-        >
-          <BookmarkPlus aria-hidden="true" size={18} />{" "}
-          {track.isSuccess
-            ? "Company tracked"
-            : track.isPending
-              ? "Tracking…"
-              : "Track company"}
-        </button>
-      </div>
-      {track.error ? (
-        <p role="alert" className="mt-3 text-sm text-red-800">
-          {track.error.message}
-        </p>
-      ) : null}
-      {latestRun.data?.status === "paused" ? (
-        <div className="mt-8 flex flex-col items-start justify-between gap-5 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-950 shadow-quiet sm:flex-row">
-          <div className="flex gap-3">
-            <AlertTriangle
-              className="mt-0.5 shrink-0"
-              aria-hidden="true"
-              size={20}
-            />
-            <div>
-              <h2 className="font-semibold">Research paused</h2>
-              <p className="mt-1 text-sm">
-                Resume from{" "}
-                {latestRun.data.resume_stage?.replaceAll("_", " ") ??
-                  "the saved checkpoint"}
-                .
-              </p>
-              {resumeRun.error ? (
-                <p role="alert" className="mt-2 text-sm">
-                  {resumeRun.error.message}
-                </p>
-              ) : null}
-            </div>
-          </div>
+        <div className="flex shrink-0 flex-wrap gap-2 self-start">
+          {isRunning ? null : (
+            <Link
+              to="/research"
+              search={researchSearch}
+              className={
+                latestRunSummary ? "button-secondary" : "button-primary"
+              }
+            >
+              <Telescope aria-hidden="true" size={17} />
+              {latestRunSummary ? "Refresh research" : "Research this company"}
+            </Link>
+          )}
           <button
             type="button"
-            onClick={() => {
-              if (latestRun.data) resumeRun.mutate(latestRun.data.id);
-            }}
-            disabled={resumeRun.isPending}
-            className="button-primary shrink-0"
+            onClick={() => tracking.mutate(!isTracked)}
+            disabled={tracking.isPending}
+            aria-pressed={isTracked}
+            className="button-secondary"
           >
-            <Play aria-hidden="true" size={17} />
-            {resumeRun.isPending ? "Resuming…" : "Resume research"}
+            {isTracked ? (
+              <BookmarkCheck aria-hidden="true" size={18} />
+            ) : (
+              <BookmarkPlus aria-hidden="true" size={18} />
+            )}
+            {tracking.isPending
+              ? "Saving…"
+              : isTracked
+                ? "Tracked"
+                : "Track company"}
           </button>
         </div>
+      </div>
+
+      {tracking.error ? (
+        <p role="alert" className="mt-3 text-sm text-red-800">
+          {tracking.error.message}
+        </p>
       ) : null}
-      {latestRun.data?.final_report ? (
+      {tracking.isSuccess && isTracked ? (
+        <p className="mt-3 text-sm text-ink-secondary">
+          Saved to{" "}
+          <Link to="/tracked-companies" className="text-link">
+            Tracked companies
+          </Link>
+          . Automatic monitoring isn't available yet. Use Refresh research to
+          update the report.
+        </p>
+      ) : null}
+
+      {competitorOf.length > 0 ? (
+        <p className="mt-6 text-sm text-ink-secondary">
+          Discovered as a competitor of{" "}
+          {competitorOf.map((item, index) => (
+            <span key={item.id}>
+              {index > 0 ? ", " : ""}
+              <Link
+                to="/companies/$companyId"
+                params={{ companyId: item.id }}
+                className="text-link"
+              >
+                {item.display_name}
+              </Link>
+            </span>
+          ))}
+          .
+        </p>
+      ) : null}
+
+      {isRunning && latestRunSummary ? (
+        <StateCard tone="info">
+          <Loader2
+            className="mt-0.5 shrink-0 animate-spin"
+            aria-hidden="true"
+            size={20}
+          />
+          <div>
+            <h2 className="font-semibold">Research in progress</h2>
+            <p className="mt-1 text-sm">
+              "{latestRunSummary.objective}". Started{" "}
+              {formatShortDate(latestRunSummary.created_at)}. It keeps running
+              if you leave; this page updates when it's done.
+            </p>
+          </div>
+        </StateCard>
+      ) : null}
+
+      {latestRunSummary?.status === "paused" ? (
+        <StateCard
+          tone="warning"
+          action={
+            <button
+              type="button"
+              onClick={() => resumeRun.mutate(latestRunSummary.id)}
+              disabled={resumeRun.isPending}
+              className="button-primary shrink-0"
+            >
+              <Play aria-hidden="true" size={17} />
+              {resumeRun.isPending ? "Resuming…" : "Resume research"}
+            </button>
+          }
+        >
+          <AlertTriangle
+            className="mt-0.5 shrink-0"
+            aria-hidden="true"
+            size={20}
+          />
+          <div>
+            <h2 className="font-semibold">Research paused</h2>
+            <p className="mt-1 text-sm">
+              A provider stopped responding. Resume picks up from the last saved
+              step; nothing is lost.
+            </p>
+            {resumeRun.error ? (
+              <p role="alert" className="mt-2 text-sm">
+                {resumeRun.error.message}
+              </p>
+            ) : null}
+          </div>
+        </StateCard>
+      ) : null}
+
+      {latestRunSummary?.status === "failed" ? (
+        <StateCard
+          tone="error"
+          action={
+            <Link
+              to="/research"
+              search={researchSearch}
+              className="button-primary shrink-0"
+            >
+              <RotateCcw aria-hidden="true" size={17} /> Try again
+            </Link>
+          }
+        >
+          <AlertTriangle
+            className="mt-0.5 shrink-0"
+            aria-hidden="true"
+            size={20}
+          />
+          <div>
+            <h2 className="font-semibold">The latest research failed</h2>
+            <p className="mt-1 text-sm">
+              "{latestRunSummary.objective}" didn't finish.
+              {hasReport ? " The previous report is shown below." : ""}
+            </p>
+          </div>
+        </StateCard>
+      ) : null}
+
+      {!latestRunSummary ? (
+        <div className="mt-10">
+          <EmptyState>
+            No research yet for {data.display_name}.{" "}
+            <Link to="/research" search={researchSearch} className="text-link">
+              Research it
+            </Link>{" "}
+            to get its competitors, pricing, and positioning, with a source for
+            every claim.
+          </EmptyState>
+        </div>
+      ) : null}
+
+      {report.data?.final_report ? (
         <div className="mt-12 border-t border-hairline pt-8">
-          {latestRun.data.comparison_id ? (
-            <div className="mb-4 flex justify-end">
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+            <p className="min-w-0 text-sm text-ink-secondary">
+              Researched{" "}
+              {formatShortDate(
+                report.data.completed_at ?? report.data.created_at,
+              )}{" "}
+              for "{report.data.objective}"
+            </p>
+            {report.data.comparison_id ? (
               <Link
                 to="/comparisons/$comparisonId"
-                params={{ comparisonId: latestRun.data.comparison_id }}
+                params={{ comparisonId: report.data.comparison_id }}
                 className="text-link text-sm"
               >
-                Open comparison view
+                Open comparison
               </Link>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
           <DossierReport
-            markdown={latestRun.data.final_report}
-            evidence={latestRun.data.evidence}
-            conversationId={latestRun.data.conversation_id}
-            coverageScore={latestRun.data.coverage_score}
-            confidenceScore={latestRun.data.confidence_score}
-            label={workspace.data?.name ?? company.data.display_name}
+            markdown={report.data.final_report}
+            evidence={report.data.evidence}
+            conversationId={report.data.conversation_id}
+            coverageScore={report.data.coverage_score}
+            confidenceScore={report.data.confidence_score}
+            label={workspace.data?.name ?? data.display_name}
           />
         </div>
       ) : null}
+
+      {previousRuns.length > 0 ? (
+        <section aria-labelledby="run-history-title" className="mt-14">
+          <h2
+            id="run-history-title"
+            className="section-title border-b border-hairline pb-3"
+          >
+            Research history
+          </h2>
+          <ul className="mt-3 space-y-3">
+            {previousRuns.map((run) => (
+              <RunRow key={run.id} run={run} showWorkspace={false} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </section>
+  );
+}
+
+const toneClasses = {
+  info: "border-teal/30 bg-teal/5 text-ink",
+  warning: "border-amber-300 bg-amber-50 text-amber-950",
+  error: "border-red-200 bg-red-50 text-red-950",
+} as const;
+
+function StateCard({
+  tone,
+  action,
+  children,
+}: {
+  tone: keyof typeof toneClasses;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <div
+      className={`mt-8 flex flex-col items-start justify-between gap-5 rounded-xl border p-5 shadow-quiet sm:flex-row ${toneClasses[tone]}`}
+    >
+      <div className="flex gap-3">{children}</div>
+      {action}
+    </div>
   );
 }

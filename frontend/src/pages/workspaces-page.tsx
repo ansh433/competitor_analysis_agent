@@ -1,41 +1,40 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import type { FormEvent } from "react";
 
 import { apiRequest } from "../api/client";
+import { EmptyState } from "../components/run-list";
+import { formatShortDate } from "../components/status-chip";
+import { useWorkspaces } from "../research/queries";
 import type { WorkspaceSummary } from "../research/types";
 
 export function WorkspacesPage(): React.JSX.Element {
   const queryClient = useQueryClient();
-  const workspaces = useQuery({
-    queryKey: ["workspaces"],
-    queryFn: () =>
-      apiRequest<{ workspaces: WorkspaceSummary[]; total: number }>(
-        "/workspaces",
-      ),
-  });
+  const navigate = useNavigate();
+  const workspaces = useWorkspaces();
   const createWorkspace = useMutation({
     mutationFn: (input: { name: string; description: string }) =>
       apiRequest<WorkspaceSummary>("/workspaces", {
         method: "POST",
         body: JSON.stringify(input),
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["workspaces"] }),
+    onSuccess: async (workspace) => {
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      await navigate({
+        to: "/workspaces/$workspaceId",
+        params: { workspaceId: workspace.id },
+      });
+    },
   });
 
   function handleCreate(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    createWorkspace.mutate(
-      {
-        name: String(data.get("name") ?? ""),
-        description: String(data.get("description") ?? ""),
-      },
-      { onSuccess: () => form.reset() },
-    );
+    const data = new FormData(event.currentTarget);
+    createWorkspace.mutate({
+      name: String(data.get("name") ?? ""),
+      description: String(data.get("description") ?? ""),
+    });
   }
 
   return (
@@ -43,7 +42,9 @@ export function WorkspacesPage(): React.JSX.Element {
       <header>
         <h1 className="page-title">Workspaces</h1>
         <p className="mt-3 max-w-xl text-sm leading-6 text-ink-secondary">
-          Organize companies and research by project or market.
+          A workspace groups the companies and reports for one project or
+          market. Research you start without choosing one goes to your most
+          recent workspace.
         </p>
       </header>
 
@@ -70,6 +71,18 @@ export function WorkspacesPage(): React.JSX.Element {
                     {workspace.description}
                   </p>
                 ) : null}
+                <p className="telemetry mt-2 text-xs text-ink-muted">
+                  {pluralize(
+                    workspace.company_count ?? 0,
+                    "company",
+                    "companies",
+                  )}{" "}
+                  · {pluralize(workspace.run_count ?? 0, "report", "reports")} ·
+                  active{" "}
+                  {formatShortDate(
+                    workspace.last_activity_at ?? workspace.updated_at,
+                  )}
+                </p>
               </div>
               <ArrowRight
                 className="shrink-0 text-ink-secondary group-hover:translate-x-0.5 group-hover:text-teal"
@@ -79,11 +92,13 @@ export function WorkspacesPage(): React.JSX.Element {
             </Link>
           ))}
           {workspaces.data?.total === 0 ? (
-            <div className="rounded-xl border border-dashed border-hairline bg-surface/60 px-5 py-8">
-              <p className="text-sm leading-6 text-ink-secondary">
-                Create a workspace to add companies and start research.
-              </p>
-            </div>
+            <EmptyState>
+              No workspaces yet. Create one here, or just{" "}
+              <Link to="/research" className="text-link">
+                start research
+              </Link>{" "}
+              and we'll create "My research" for you.
+            </EmptyState>
           ) : null}
         </div>
         <form
@@ -96,7 +111,12 @@ export function WorkspacesPage(): React.JSX.Element {
           </h2>
           <label className="mt-6 block text-sm font-medium">
             Name
-            <input name="name" required className="form-input" />
+            <input
+              name="name"
+              required
+              className="form-input"
+              placeholder="Example: Project management market"
+            />
           </label>
           <label className="mt-4 block text-sm font-medium">
             Description
@@ -115,10 +135,14 @@ export function WorkspacesPage(): React.JSX.Element {
             disabled={createWorkspace.isPending}
             className="button-primary mt-6 w-full"
           >
-            Create workspace
+            {createWorkspace.isPending ? "Creating…" : "Create workspace"}
           </button>
         </form>
       </div>
     </section>
   );
+}
+
+export function pluralize(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
 }
