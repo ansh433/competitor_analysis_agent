@@ -12,7 +12,7 @@ async function signUp(page: Page, email: string): Promise<void> {
     .getByLabel("Password", { exact: true })
     .fill("integrated browser research password");
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
 }
 
 async function createWorkspace(page: Page, name: string): Promise<string> {
@@ -20,11 +20,9 @@ async function createWorkspace(page: Page, name: string): Promise<string> {
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Description").fill("Browser integration workspace");
   await page.getByRole("button", { name: "Create workspace" }).click();
-  const workspaceLink = page.getByRole("link", { name: new RegExp(name) });
-  await expect(workspaceLink).toBeVisible();
-  const href = await workspaceLink.getAttribute("href");
-  if (!href) throw new Error("Workspace link did not have an href");
-  return href.split("/").at(-1) ?? "";
+  // Creating a workspace opens it.
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  return new URL(page.url()).pathname.split("/").at(-1) ?? "";
 }
 
 test("signup, login, streamed research, citations, comparison, and branching", async ({
@@ -38,16 +36,16 @@ test("signup, login, streamed research, citations, comparison, and branching", a
     .getByLabel("Password", { exact: true })
     .fill("integrated browser research password");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
 
   await createWorkspace(page, "Competitive launch");
   await page.goto("/research");
   await page
-    .getByLabel("Workspace")
+    .getByLabel("Save to")
     .selectOption({ label: "Competitive launch" });
   await page.getByLabel("Company name or website").fill("Acme Collaboration");
   await page
-    .getByLabel("Research objective")
+    .getByLabel("What decision is this research for?")
     .fill(
       "Assess product differentiation and pricing for a launch strategy decision.",
     );
@@ -162,12 +160,20 @@ test("dossier keeps evidence readable and matrices bounded across screens", asyn
         workspace_id: "layout-workspace",
         display_name: "Evenflow Brands",
         domain: "example.com",
-        research_status: "completed",
+        research_status: "researched",
+        latest_run: {
+          id: "layout-run",
+          status: "completed",
+          objective: "Layout check",
+          created_at: "2026-01-01T00:00:00Z",
+          completed_at: "2026-01-01T00:05:00Z",
+          run_count: 1,
+        },
       },
     }),
   );
   await page.route(
-    "**/api/v1/companies/layout-company/research-runs/latest",
+    "**/api/v1/companies/layout-company/research-runs/latest*",
     (route) =>
       route.fulfill({
         json: {
