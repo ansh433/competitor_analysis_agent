@@ -1,10 +1,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import {
-  BarChart3,
   Building2,
   Compass,
   FileSearch,
+  FileText,
+  Home,
   LogOut,
   Menu,
   Settings,
@@ -17,8 +18,8 @@ import { useState } from "react";
 import { useAuth } from "../auth/auth-context";
 
 const mainLinks = [
-  { to: "/dashboard", label: "Dashboard", icon: BarChart3 },
-  { to: "/research", label: "New research", icon: Telescope },
+  { to: "/dashboard", label: "Home", icon: Home },
+  { to: "/reports", label: "Reports", icon: FileText },
   { to: "/workspaces", label: "Workspaces", icon: Building2 },
   { to: "/tracked-companies", label: "Tracked companies", icon: FileSearch },
   { to: "/settings", label: "Settings", icon: Settings },
