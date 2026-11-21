@@ -21,7 +21,8 @@ export function LandingPage(): React.JSX.Element {
       new FormData(event.currentTarget).get("company") ?? "",
     );
     storeResearchCompanyPrefill(company);
-    void navigate({ to: currentUser ? "/research" : "/signup" });
+    if (currentUser) void navigate({ to: "/research" });
+    else void navigate({ to: "/signup", search: { next: "/research" } });
   }
 
   return (

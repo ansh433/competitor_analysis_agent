@@ -15,7 +15,13 @@ import { CompanyDetailPage } from "./pages/company-detail-page";
 import { ComparisonPage } from "./pages/comparison-page";
 import { DashboardPage } from "./pages/dashboard-page";
 import { DemoReportPage } from "./pages/demo-report-page";
+import {
+  type DemoResearchMode,
+  DemoResearchPage,
+  type DemoResearchSearch,
+} from "./pages/demo-research-page";
 import { LandingPage } from "./pages/landing-page";
+import { ReportsPage } from "./pages/reports-page";
 import { ResearchStartPage } from "./pages/research-start-page";
 import { SettingsPage } from "./pages/settings-page";
 import { TrackedCompaniesPage } from "./pages/tracked-companies-page";
@@ -26,6 +32,30 @@ interface RouterContext {
   auth: AuthContextValue;
 }
 
+export interface AuthSearch {
+  /** In-app path to return to after signing in or up. */
+  next?: string;
+}
+
+/** Accept only same-origin, in-app paths so `next` cannot redirect off-site. */
+export function safeNextPath(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return value.startsWith("/") && !/^\/[\/\\]/.test(value) ? value : undefined;
+}
+
+const validateAuthSearch = (search: Record<string, unknown>): AuthSearch => ({
+  next: safeNextPath(search.next),
+});
+
+export interface ResearchSearch {
+  workspaceId?: string;
+  companyId?: string;
+  company?: string;
+}
+
+const optionalString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value : undefined;
+
 const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: Outlet,
 });
@@ -33,11 +63,13 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
+  validateSearch: validateAuthSearch,
   component: () => <AuthPage mode="login" />,
 });
 const signupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/signup",
+  validateSearch: validateAuthSearch,
   component: () => <AuthPage mode="signup" />,
 });
 const recoveryRoute = createRoute({
@@ -54,9 +86,12 @@ const resetRoute = createRoute({
 const protectedRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "protected",
-  beforeLoad: ({ context }) => {
+  beforeLoad: ({ context, location }) => {
     if (!context.auth.currentUser && !getStoredToken()) {
-      throw redirect({ to: "/login" });
+      throw redirect({
+        to: "/login",
+        search: { next: safeNextPath(location.href) },
+      });
     }
   },
   component: AppShell,
@@ -73,9 +108,43 @@ const demoReportRoute = createRoute({
   component: DemoReportPage,
 });
 
+/** Public demo surfaces rendered inside the app shell, without an API. */
+const demoShellRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "demo-shell",
+  component: AppShell,
+});
+const demoResearchModes: DemoResearchMode[] = [
+  "idle",
+  "running",
+  "completed",
+  "live",
+];
+const demoResearchRoute = createRoute({
+  getParentRoute: () => demoShellRoute,
+  path: "/demo/research",
+  validateSearch: (search: Record<string, unknown>): DemoResearchSearch => ({
+    state: demoResearchModes.includes(search.state as DemoResearchMode)
+      ? (search.state as DemoResearchMode)
+      : undefined,
+    chrome:
+      search.chrome === false ||
+      search.chrome === "false" ||
+      search.chrome === 0
+        ? false
+        : undefined,
+  }),
+  component: DemoResearchPage,
+});
+
 const researchRoute = createRoute({
   getParentRoute: () => protectedRoute,
   path: "/research",
+  validateSearch: (search: Record<string, unknown>): ResearchSearch => ({
+    workspaceId: optionalString(search.workspaceId),
+    companyId: optionalString(search.companyId),
+    company: optionalString(search.company),
+  }),
   component: ResearchStartPage,
 });
 const workspacesRoute = createRoute({
@@ -92,6 +161,11 @@ const companyDetailRoute = createRoute({
   getParentRoute: () => protectedRoute,
   path: "/companies/$companyId",
   component: CompanyDetailPage,
+});
+const reportsRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: "/reports",
+  component: ReportsPage,
 });
 const trackedCompaniesRoute = createRoute({
   getParentRoute: () => protectedRoute,
@@ -126,6 +200,7 @@ const adminRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   homeRoute,
   demoReportRoute,
+  demoShellRoute.addChildren([demoResearchRoute]),
   loginRoute,
   signupRoute,
   recoveryRoute,
@@ -136,6 +211,7 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     workspaceDetailRoute,
     companyDetailRoute,
+    reportsRoute,
     trackedCompaniesRoute,
     comparisonRoute,
     settingsRoute,

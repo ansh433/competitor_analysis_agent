@@ -1,10 +1,12 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Eye, EyeOff } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { apiRequest } from "../api/client";
 import { useAuth } from "../auth/auth-context";
 import { AuthLayout } from "../components/auth-layout";
+import { getResearchCompanyPrefill } from "../research/prefill";
+import { type AuthSearch, safeNextPath } from "../router";
 
 type AuthPageMode = "login" | "signup" | "recover" | "reset";
 
@@ -41,6 +43,15 @@ const content: Record<
 export function AuthPage({ mode }: AuthPageProps): React.JSX.Element {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as AuthSearch;
+  const next = safeNextPath(search.next);
+  const pendingCompany = getResearchCompanyPrefill().trim();
+
+  /** Continue where the user was headed: `next`, then a pending company, then home. */
+  function destinationAfterAuth(): string {
+    if (next) return next;
+    return pendingCompany ? "/research" : "/dashboard";
+  }
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -58,7 +69,7 @@ export function AuthPage({ mode }: AuthPageProps): React.JSX.Element {
     try {
       if (mode === "login") {
         await login(email, password);
-        await navigate({ to: "/dashboard" });
+        await navigate({ href: destinationAfterAuth() });
       } else if (mode === "signup") {
         await apiRequest("/auth/register", {
           method: "POST",
@@ -69,7 +80,7 @@ export function AuthPage({ mode }: AuthPageProps): React.JSX.Element {
           }),
         });
         await login(email, password);
-        await navigate({ to: "/dashboard" });
+        await navigate({ href: destinationAfterAuth() });
       } else if (mode === "recover") {
         await apiRequest("/auth/password-recovery", {
           method: "POST",
@@ -96,7 +107,14 @@ export function AuthPage({ mode }: AuthPageProps): React.JSX.Element {
     }
   }
 
-  const page = content[mode];
+  const page =
+    mode === "signup" && pendingCompany
+      ? {
+          ...content.signup,
+          description: `Create an account to research ${pendingCompany}.`,
+        }
+      : content[mode];
+  const nextSearch = next ? { next } : {};
   const showEmail = mode !== "reset";
   const showPassword =
     mode === "login" || mode === "signup" || mode === "reset";
@@ -174,7 +192,11 @@ export function AuthPage({ mode }: AuthPageProps): React.JSX.Element {
         {mode === "signup" ? (
           <p className="flex min-h-11 items-center gap-1.5">
             <span>Already registered?</span>
-            <Link to="/login" className="text-link font-medium">
+            <Link
+              to="/login"
+              search={nextSearch}
+              className="text-link font-medium"
+            >
               Sign in
             </Link>
           </p>
@@ -190,6 +212,7 @@ export function AuthPage({ mode }: AuthPageProps): React.JSX.Element {
         {mode === "login" ? (
           <Link
             to="/signup"
+            search={nextSearch}
             className="text-link inline-flex min-h-11 items-center"
           >
             Create account
