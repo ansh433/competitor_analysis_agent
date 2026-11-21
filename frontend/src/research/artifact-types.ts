@@ -31,6 +31,9 @@ export interface ResearchRunArtifact {
   checkpoint_version: number;
   resume_count: number;
   resumed_at: string | null;
+  created_at: string;
+  started_at?: string | null;
+  completed_at: string | null;
   evidence: EvidenceArtifact[];
   comparison_id: string | null;
 }
