@@ -4,20 +4,7 @@
 
 Give Compass a company and the decision you are trying to make. It resolves the company's identity, researches it along four parallel tracks, discovers and profiles its competitors, closes evidence gaps in a bounded loop, and produces a dossier in which every material claim links to a stored, inspectable evidence record.
 
-```mermaid
----
-config:
-  look: handDrawn
-  theme: neutral
----
-flowchart LR
-    Q(["Company + decision objective"]) --> G{{"LangGraph research workflow"}}
-    G --> D["Dossier<br/>16 sections"]
-    G --> M["Comparison matrix"]
-    G --> E["Evidence ledger"]
-    D -.->|every claim links to| E
-    M -.->|every cell links to| E
-```
+<p align="center"><img src="docs/images/overview.svg" alt="Compass overview: company and objective go into the LangGraph workflow, which produces a dossier, comparison matrix and evidence ledger" width="100%"></p>
 
 ---
 
@@ -35,45 +22,7 @@ flowchart LR
 
 ## System architecture
 
-```mermaid
----
-config:
-  look: handDrawn
-  theme: neutral
----
-flowchart LR
-    subgraph Client["Browser · React 19 SPA"]
-        UI["TanStack Router + Query"]
-        SR["fetch-based SSE reader<br/>Protobuf decoder"]
-    end
-
-    subgraph API["FastAPI"]
-        R["Routes<br/>auth · workspaces · runs · evidence"]
-        S["Feature services<br/>ownership checks · quotas"]
-        W["Stream runner<br/>worker thread + queue"]
-        GR{{"Compiled StateGraph"}}
-        T["Typed research tools"]
-        C["Protobuf / SSE encoder"]
-    end
-
-    subgraph Providers["External providers"]
-        TV["Tavily search"]
-        FX["Safe HTTP fetcher"]
-        GM["Google Gemini<br/>key rotation"]
-    end
-
-    DB[("PostgreSQL<br/>runs · evidence · checkpoints · event log")]
-
-    UI -->|JWT JSON| R
-    R --> S --> DB
-    SR -->|POST /stream| W
-    W --> GR --> T
-    T --> TV & FX & GM
-    GR -->|checkpoint per node| DB
-    W -->|events| C
-    C -->|base64 Protobuf SSE| SR
-    W -->|event log, final artifact| DB
-```
+<p align="center"><img src="docs/images/architecture.svg" alt="System architecture: browser, FastAPI backend, external providers and PostgreSQL" width="100%"></p>
 
 | Layer | Responsibility |
 |---|---|
@@ -89,71 +38,14 @@ flowchart LR
 
 ## The research graph
 
-```mermaid
----
-config:
-  look: handDrawn
-  theme: neutral
----
-flowchart TD
-    START(["START"]) -.->|resume_from_stage| RESUME["any saved stage"]
-    START --> V["validate_request"]
-    V --> RC["resolve_company<br/><i>Tavily · Gemini</i>"]
-    RC --> P["create_research_plan"]
+<p align="center"><img src="docs/images/research-graph.svg" alt="The LangGraph research graph: 16 nodes, four parallel branches, a gap loop and a verify loop" width="100%"></p>
 
-    subgraph FAN["One superstep · four branches run concurrently"]
-        direction LR
-        O["research_official_sources<br/><i>4 searches · fetch ≤6 · profile</i>"]
-        PR["research_product_and_pricing<br/><i>pricing search · fetch ≤5 · plans</i>"]
-        N["research_news_and_events<br/><i>news search · timeline</i>"]
-        DC["discover_competitors<br/><i>comparison searches · candidates</i>"]
-    end
-
-    P --> O & PR & N & DC
-    O & PR & N & DC --> NE["normalize_evidence<br/><b>join</b>"]
-    NE --> CR["research_discovered_competitors<br/><i>up to 4 · same profile shape</i>"]
-    CR --> BC["build_comparison<br/><i>matrix + risk signals</i>"]
-    BC --> GAP["identify_evidence_gaps<br/><i>gaps + coverage score</i>"]
-    GAP --> R1{"gaps remain and<br/>loop &lt; max?"}
-    R1 -->|yes| TG["targeted_gap_research"]
-    TG -->|loop_count + 1| GAP
-    R1 -->|no| SY["synthesize_dossier<br/><i>template, claim per line</i>"]
-    SY --> VF["verify_claims_and_citations"]
-    VF --> R2{"all claims<br/>supported?"}
-    R2 -->|no| RV["revise_dossier<br/><i>unsupported → unavailable</i>"]
-    RV --> VF
-    R2 -->|yes| PA["persist_artifacts"]
-    PA --> END(["END"])
-
-    classDef llm fill:#d5ecec,stroke:#0d7680,stroke-width:2px;
-    classDef code fill:#fff6f2,stroke:#1a1817;
-    classDef router fill:#f8d3da,stroke:#990f3d;
-    class RC,O,PR,N,DC,CR,BC,GAP llm;
-    class V,P,NE,TG,SY,VF,RV,PA code;
-    class R1,R2 router;
-```
-
-<sub>Teal nodes call Gemini. Cream nodes are plain Python. Pink diamonds are conditional edges.</sub>
 
 ---
 
 ## Evidence and citation model
 
-```mermaid
----
-config:
-  look: handDrawn
-  theme: neutral
----
-flowchart LR
-    S["Fetched source"] --> X["Structured extraction<br/>field + classification + source URLs"]
-    X --> EV[("Evidence record<br/>claim · URL · excerpt · confidence")]
-    X --> CL["Report claim<br/>section · classification · evidence ids"]
-    CL --> VG{"Verifier"}
-    EV --> VG
-    VG -->|supported| OK["Kept with link<br/>/api/v1/evidence/{id}"]
-    VG -->|unsupported| DN["Downgraded to<br/>unavailable information"]
-```
+<p align="center"><img src="docs/images/evidence-flow.svg" alt="Evidence flow: extraction produces evidence records and report claims, which the verifier keeps or downgrades" width="100%"></p>
 
 Every evidence record stores the claim, the source title and URL, the publisher, the retrieval time, the relevant excerpt, the evidence type, a confidence score and a classification:
 
